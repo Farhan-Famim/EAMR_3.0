@@ -1,8 +1,9 @@
+import os
 import json
 
 from ollama import chat
 
-MODEL = "qwen3:4b-q4_K_M"
+MODEL = os.getenv("EAMR_MODEL", "qwen3:4b-q4_K_M")
 
 
 def ask(prompt: str) -> str:
