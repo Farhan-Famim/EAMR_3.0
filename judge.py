@@ -6,50 +6,38 @@ YES_NO_SCHEMA = {
     "required": ["answer"],
 }
 
-TRANSIENT_SYSTEM = """You classify whether a statement describes a temporary state limited to the current moment, day or session.
+TRANSIENT_SYSTEM = """You decide whether a sentence describes something that is true ONLY for the present moment, today, or the current session, rather than a lasting fact, habit or rule.
+
+Answer "yes" only if the sentence ties the fact to the present time with words like "today", "tonight", "right now", "at the moment", "for now", "this week" or "for this session", and the speaker is not announcing a lasting change.
+Answer "no" for habits, preferences, lasting facts, changes that last, corrections of earlier mistakes, and rules for a kind of task or situation (like "on rainy days", "for this kind of job" or "for this quick draft"). A rule for a kind of task is NOT transient, even if it says "this".
 
 Return JSON: {"answer": "yes"} or {"answer": "no"}.
 
-Answer "yes" only when the statement describes a temporary departure from normal behaviour, a temporary state, or a choice limited to the present occasion.
-
-Answer "no" for:
-- Recurring habits and routines.
-- Rules that apply whenever a particular situation occurs.
-- General preferences and permanent changes.
-- Corrections of earlier statements.
-- Time-of-day restrictions that repeat regularly.
-
-A time expression alone does not make a statement temporary.
-Distinguish recurring situations from specific present occasions.
-
 Examples:
 
-Sentence: After a workout, I usually drink a protein shake.
-JSON: {"answer": "no"}
-
-Sentence: After today's workout, I am having a protein shake just this once.
+Sentence: I'm taking a taxi today because my car is in the shop.
 JSON: {"answer": "yes"}
 
-Sentence: I read books before going to bed.
+Sentence: I take the bus to work.
 JSON: {"answer": "no"}
 
-Sentence: Tonight I am reading instead of watching television.
+Sentence: Right now I'm too tired to cook, so it's pizza tonight.
 JSON: {"answer": "yes"}
 
-Sentence: When travelling abroad, I use a prepaid SIM card.
+Sentence: I've switched to a standing desk.
 JSON: {"answer": "no"}
 
-Sentence: I am using a borrowed laptop today.
-JSON: {"answer": "yes"}
-
-Sentence: I have permanently switched to a standing desk.
+Sentence: On rainy days I drive instead of cycling.
 JSON: {"answer": "no"}
 
-Sentence: For urgent requests, contact me by phone.
+Sentence: For this one-off survey, send the forms on paper.
 JSON: {"answer": "no"}
 
-Sentence: For this session only, use the backup server.
-JSON: {"answer": "yes"}
+Sentence: For this quick draft, don't bother with citations.
+JSON: {"answer": "no"}
+
+Sentence: Sorry, I was wrong, the shop never opened on Sundays.
+JSON: {"answer": "no"}
 """
 
 RETRACTION_SYSTEM = """You decide whether a new sentence says that an earlier statement was WRONG or NEVER TRUE (a correction of a mistake), as opposed to a change that happened later or an exception.
