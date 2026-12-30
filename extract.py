@@ -1,5 +1,5 @@
 # Ignore: (Update check on git and kaggle)
-
+import re
 from llm import ask_json
 
 CLAIM_SCHEMA = {
@@ -207,6 +207,42 @@ def choose_property(text: str, known: list[dict]):
 
 USE_PROPERTY_CHOICE = False  # False: show the model all stored memories as naming hints
 
+SCHEDULE_GUIDANCE = """
+Additional rules for scheduled events:
+
+- When a statement specifies WHEN an event occurs, preserve
+  the complete schedule as the value, including the day,
+  time and timezone when available.
+- Use a schedule-related predicate for scheduled events.
+- If both frequency and a specific day are given, preserve
+  the specific day rather than only the frequency.
+- A day that specifies when an event occurs belongs in
+  the value, not in conditions.
+- A day that changes an existing preference or behaviour
+  remains a condition.
+- Preserve the relevant person, organization, project or
+  region associated with the event.
+- Existing correction and retraction rules still apply.
+
+Examples:
+
+Sentence: Weekly planning meetings take place on Tuesdays.
+JSON: {"subject": "user", "predicate": "planning_meeting_schedule", "value": "Tuesdays", "conditions": [], "scope": "global"}
+
+Sentence: The finance server runs backups on Fridays at 9pm UTC.
+JSON: {"subject": "finance server", "predicate": "backup_schedule", "value": "Fridays at 9pm UTC", "conditions": [], "scope": "global"}
+
+Sentence: On Fridays, I work from home.
+JSON: {"subject": "user", "predicate": "work_location", "value": "home", "conditions": [{"key": "day", "value": "fridays"}], "scope": "global"}
+"""
+
+
+def has_schedule_expression(text: str) -> bool:
+    pattern = (
+        r"\b(?:monday|tuesday|wednesday|thursday|friday|"
+        r"saturday|sunday)s?\b"
+    )
+    return bool(re.search(pattern, text, re.IGNORECASE))
 
 def extract_claim(text: str, known: list[dict] | None = None) -> dict:
     """Turn one sentence into a structured claim (a plain dict)."""
@@ -216,7 +252,16 @@ def extract_claim(text: str, known: list[dict] | None = None) -> dict:
     if USE_PROPERTY_CHOICE and known:
         chosen = choose_property(text, known)
         hints = [k for k in known if chosen and (k["subject"], k["predicate"]) == chosen]
-    raw = ask_json(build_prompt(text, hints), CLAIM_SCHEMA, system=SYSTEM_PROMPT)
+    system_prompt = SYSTEM_PROMPT
+
+    if has_schedule_expression(text):
+        system_prompt += "\n" + SCHEDULE_GUIDANCE
+
+    raw = ask_json(
+        build_prompt(text, hints),
+        CLAIM_SCHEMA,
+        system=system_prompt
+    )
     claim = {
         "subject": raw["subject"].strip(),
         "predicate": raw["predicate"].strip(),
