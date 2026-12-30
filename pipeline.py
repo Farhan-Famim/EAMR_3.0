@@ -1,3 +1,5 @@
+import re
+
 from dataclasses import dataclass
 
 from memory import Memory
@@ -49,29 +51,43 @@ def known_claims(store: MemoryStore, t: int) -> list[dict]:
 
 
 def pick_retraction_target(
-    candidates: list[Memory], new: Memory
+    candidates: list[Memory],
+    new: Memory,
+    text: str
 ) -> Memory | None:
-    """
-    Find an existing memory whose value matches the statement
-    being taken back.
 
-    If no value matches, reject the retraction and allow
-    the remaining decision checks to continue.
-    """
     new_value = norm(new.value)
 
     if not new_value:
         return None
 
+    # Primary check: exact value consistency
     matching = [
         m for m in candidates
         if norm(m.value) == new_value
     ]
 
-    if not matching:
-        return None
+    if matching:
+        return max(matching, key=lambda m: m.recorded_at)
 
-    return max(matching, key=lambda m: m.recorded_at)
+    # Fallback: explicit correction with an absence value
+    absence_values = {"none", "no", "false", "null"}
+
+    correction_pattern = (
+        r"\b(?:ignore that|disregard that|scratch that|"
+        r"correction|i was mistaken|i was wrong|"
+        r"i misread|i confused|never actually)\b"
+    )
+
+    if (
+        new_value in absence_values
+        and len(candidates) == 1
+        and candidates[0].conditions == new.conditions
+        and re.search(correction_pattern, text, re.IGNORECASE)
+    ):
+        return candidates[0]
+
+    return None
 
 
 def decide(store: MemoryStore, new: Memory, text: str) -> Decision:
@@ -95,14 +111,20 @@ def decide(store: MemoryStore, new: Memory, text: str) -> Decision:
     # 2. Retraction check (model). This runs before the transient check on purpose:
     #    a correction ("ignore that, I never ...") must not be mistaken for a
     #    passing remark.
-    if is_retraction(latest.claim, text):
-        target = pick_retraction_target(same_scope, new)
+    retraction_result = is_retraction(latest.claim, text)
+
+    print(
+        f"    [RETRACTION CHECK] judge={retraction_result} | "
+        f"old={latest.value} | new={new.value}"
+    )
+
+    if retraction_result:
+        target = pick_retraction_target(same_scope, new, text)
 
         if target is not None:
             return Decision("retract", target.id)
 
-        # Value mismatch: possible false-positive retraction.
-        # Continue with the remaining decision checks.
+        print("    [RETRACTION CHECK] No consistent target found.")
 
     # 3. Transient check (model)
     if is_transient(text):
