@@ -43,7 +43,11 @@ Return JSON with these fields:
 - scope: almost always "global". Use "doc:<kind>" or "context:<name>" ONLY when the sentence says the fact holds for one kind of document or one particular setting (for example "doc:contract" or "context:work"). Never use scope for a person, project or service (those are subjects), and never for a kind of task, an occasion, a day or a situation: those are conditions.
 
 Rules:
-- If the sentence takes back or denies an earlier statement, extract the statement that is being taken back.
+- IMPORTANT: When the speaker corrects or retracts an earlier statement, extract the ORIGINAL fact being withdrawn.
+- For corrections, reuse the original subject, predicate, value, conditions and scope from the matching stored memory.
+- Never replace the withdrawn value with "none", "avoid", "false" or "no".
+- Correction rules take priority over all other value extraction rules.
+- A genuine change from one value to another is not a correction. Extract the new value normally.
 - If the sentence states a general rule AND an exception to it, extract the exception: the value that applies in the special situation, with that situation as the condition. Do not extract the general rule.
 - If known memories are listed and the sentence is about the same property, reuse the same subject and predicate exactly. Reuse their condition keys too.
 - Extract ALL independent conditions that restrict when a rule applies.
@@ -94,6 +98,15 @@ JSON: {"subject": "user", "predicate": "shipping_method", "value": "express ship
 
 Sentence: For fragile international deliveries, use insured shipping.
 JSON: {"subject": "user", "predicate": "shipping_method", "value": "insured shipping", "conditions": [{"key": "delivery_type", "value": "international"}, {"key": "item_type", "value": "fragile"}], "scope": "global"}
+
+Sentence: Actually, I was mistaken. I never owned a motorcycle.
+JSON: {"subject": "user", "predicate": "owns", "value": "motorcycle", "conditions": [], "scope": "global"}
+
+Sentence: Disregard my earlier statement. Our application never used MongoDB.
+JSON: {"subject": "application", "predicate": "database", "value": "MongoDB", "conditions": [], "scope": "global"}
+
+Sentence: We switched our application database from MongoDB to PostgreSQL.
+JSON: {"subject": "application", "predicate": "database", "value": "PostgreSQL", "conditions": [], "scope": "global"}
 """
 
 def build_prompt(text: str, known: list[dict]) -> str:
