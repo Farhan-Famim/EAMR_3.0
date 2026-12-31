@@ -167,3 +167,84 @@ JSON: {"answer": "no"}
 def is_exception(earlier: str, text: str) -> bool:
     """Does the new statement apply only in a special situation (an exception)?"""
     return _yes(EXCEPTION_SYSTEM, f"Earlier statement: {earlier}\nNew statement: {text}")
+
+EXTRA_CONDITION_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "has_extra_condition": {"type": "boolean"},
+        "key": {"type": "string"},
+        "value": {"type": "string"}
+    },
+    "required": ["has_extra_condition", "key", "value"]
+}
+
+
+EXTRA_CONDITION_SYSTEM = """
+Compare two statements about the same property.
+
+Determine whether the NEW statement applies to a narrower
+situation than the EARLIER statement.
+
+Identify an additional restriction explicitly stated in
+the new statement that is missing from the known conditions.
+
+Rules:
+- The new statement must retain the earlier restrictions.
+- Do not extract the new answer or preference as a condition.
+- Do not invent restrictions.
+- A replacement or general update is not an extra condition.
+- Use a short snake_case key and a concise condition value.
+- If no additional restriction exists, return false
+  with empty key and value.
+
+Example:
+
+Earlier: International orders use express delivery.
+New: Fragile international orders use insured delivery.
+Known conditions: {"destination": "international"}
+
+Output:
+{"has_extra_condition": true, "key": "item_type", "value": "fragile"}
+
+Example:
+
+Earlier: International orders use express delivery.
+New: International orders now use standard delivery.
+Known conditions: {"destination": "international"}
+
+Output:
+{"has_extra_condition": false, "key": "", "value": ""}
+"""
+
+
+def find_extra_condition(
+    earlier: str,
+    text: str,
+    conditions: dict
+) -> dict:
+
+    prompt = (
+        f"Earlier: {earlier}\n"
+        f"New: {text}\n"
+        f"Known conditions: {conditions}"
+    )
+
+    result = ask_json(
+        prompt,
+        EXTRA_CONDITION_SCHEMA,
+        system=EXTRA_CONDITION_SYSTEM
+    )
+
+    if not result["has_extra_condition"]:
+        return {}
+
+    key = result["key"].strip().lower().replace(" ", "_")
+    value = result["value"].strip().lower()
+
+    if not key or not value or key in conditions:
+        return {}
+
+    if value not in text.lower():
+        return {}
+
+    return {key: value}

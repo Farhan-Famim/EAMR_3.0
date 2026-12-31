@@ -1,5 +1,5 @@
 import re
-
+from judge import find_extra_condition
 from dataclasses import dataclass
 
 from memory import Memory
@@ -129,6 +129,35 @@ def decide(store: MemoryStore, new: Memory, text: str) -> Decision:
     # 3. Transient check (model)
     if is_transient(text):
         return Decision("defer")
+
+    # Check for missing nested conditions
+    if new.conditions:
+
+        identical = [
+            m for m in same_scope
+            if m.conditions == new.conditions
+            and norm(m.value) != norm(new.value)
+        ]
+
+        if identical:
+
+            previous = max(
+                identical,
+                key=lambda m: m.recorded_at
+            )
+
+            extra = find_extra_condition(
+                previous.claim,
+                text,
+                new.conditions
+            )
+
+            if extra:
+                new.conditions.update(extra)
+
+                print(
+                    f"    [CONDITION RECOVERY] Added: {extra}"
+                )
 
     # 4. Condition check: a narrower condition than an existing rule?
     narrower = [m for m in same_scope if m.conditions.items() < new.conditions.items()]
