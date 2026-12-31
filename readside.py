@@ -1,3 +1,13 @@
+import os
+import warnings
+
+from httpx import HTTPError
+from ollama import ResponseError
+
+from lexical import BM25Index, memory_text
+from semantic import SemanticIndex
+from hybrid import HybridIndex
+
 from llm import ask_json
 from memory import Memory
 from read import RecallResult, recall_with_notes
@@ -160,6 +170,84 @@ def is_relevant(topic: str, question: str) -> bool:
     prompt = f"Stored topic: {topic}\nRequest: {question}"
     return ask_json(prompt, YES_NO_SCHEMA, system=RELEVANCE_SYSTEM)["answer"] == "yes"
 
+def shortlist(
+    store: MemoryStore,
+    groups: dict,
+    question: str,
+    t: int
+) -> list:
+    """Shortlist relevant memory groups using hybrid retrieval."""
+
+    keys = list(groups)
+
+    limit = int(os.getenv("EAMR_READ_TOP_K", "5"))
+
+    # Disable retrieval or bypass small memory stores
+    if limit <= 0 or len(keys) <= limit:
+        return keys
+
+    # Map individual memory IDs to their complete groups
+    by_id = {
+        m.id: key
+        for key, group in groups.items()
+        for m in group
+    }
+
+    # Identify changes in searchable memory
+    signature = tuple(
+        (mid, memory_text(store.get(mid)))
+        for mid in by_id
+    )
+
+    cached = getattr(store, "_read_index", None)
+
+    depth = max(20, limit)
+
+    try:
+
+        # Rebuild only when searchable memory changes
+        if cached is None or cached[0] != signature:
+
+            lexical = BM25Index(store, t)
+            semantic = SemanticIndex(store, t)
+
+            index = HybridIndex(lexical, semantic)
+
+            store._read_index = (signature, index)
+
+        else:
+            index = cached[1]
+
+        # Rank individual memory candidates
+        hits = index.search(
+            question,
+            top_k=depth,
+            depth=depth
+        )
+
+    except (
+        ResponseError,
+        HTTPError,
+        ConnectionError,
+        ValueError
+    ) as exc:
+
+        warnings.warn(
+            f"Hybrid retrieval unavailable. "
+            f"Using all groups. {exc}"
+        )
+
+        return keys
+
+    # Convert ranked memories into unique memory groups
+    ranked = list(dict.fromkeys(
+        by_id[mid]
+        for mid, _ in hits
+        if mid in by_id
+    ))
+
+    return ranked[:limit] if ranked else keys
+
 def choose_fact(store: MemoryStore, question: str, t: int):
     """Which stored (subject, predicate, scope) is the request relevant to?"""
     groups: dict[tuple[str, str, str], list[Memory]] = {}
@@ -168,7 +256,7 @@ def choose_fact(store: MemoryStore, question: str, t: int):
             groups.setdefault((m.subject, m.predicate, m.scope), []).append(m)
     if not groups:
         return None
-    keys = list(groups)
+    keys = shortlist(store, groups, question, t)
     if len(keys) == 1:
         subj, pred, _scope = keys[0]
         topic = f"{subj} | {pred.replace('_', ' ')}"
