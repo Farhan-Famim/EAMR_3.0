@@ -3,6 +3,7 @@ from memory import Memory
 from read import RecallResult, recall_with_notes
 from store import MemoryStore
 from judge import YES_NO_SCHEMA
+from operators import promote
 
 THREE_WAY_SCHEMA = {
     "type": "object",
@@ -220,14 +221,81 @@ def situation_context(
     return context
 
 
-def answer_question(store: MemoryStore, question: str, t: int):
-    """Returns (RecallResult, chosen fact, context used)."""
+def answer_question(
+    store: MemoryStore,
+    question: str,
+    t: int,
+    *,
+    track_usage: bool = False,
+    k: int = 4
+):
+    """Answer a question and optionally track exception usage."""
+
     chosen = choose_fact(store, question, t)
+
     if chosen is None:
         return RecallResult(None), None, {}
+
     subject, predicate, scope = chosen
-    context = situation_context(store, subject, predicate, scope, question, t)
-    result = recall_with_notes(
-        store, subject, predicate, context=context, scope=scope, t=t
+
+    context = situation_context(
+        store, subject, predicate, scope, question, t
     )
+
+    result = recall_with_notes(
+        store, subject, predicate,
+        context=context, scope=scope, t=t
+    )
+
+    # V3.1: Automatic exception promotion
+    if track_usage and result.answer and not result.answer.flagged:
+
+        rules = [
+            m for m in store.memories.values()
+            if (m.subject, m.predicate, m.scope) == chosen
+        ]
+
+        events = store.history.get(chosen)
+
+        # Prevent historical queries from changing current memory
+        if (
+            (events and t < events[-1][0])
+            or any(m.recorded_at > t for m in rules)
+        ):
+            raise ValueError(
+                "Usage must be recorded in chronological order"
+            )
+
+        # Track properties that have active exceptions
+        if result.answer.scope == scope and any(
+            not m.is_default() and m.is_valid_at(t)
+            for m in rules
+        ):
+            store.record_interaction(
+                result.answer, context, t
+            )
+
+            ready = [
+                m for m in rules
+                if store.promotion_ready(m, t, k)
+            ]
+
+            # Avoid promoting competing exceptions
+            if len(ready) == 1:
+
+                promoted = promote(store, ready[0], t, k)
+
+                if promoted:
+
+                    print(
+                        f"    [PROMOTION] {promoted.id} "
+                        f"| New default: {promoted.value}"
+                    )
+
+                    # Retrieve again using the updated memory
+                    result = recall_with_notes(
+                        store, subject, predicate,
+                        context=context, scope=scope, t=t
+                    )
+
     return result, chosen, context

@@ -41,6 +41,88 @@ def defer(store: MemoryStore, new: Memory) -> None:
     """A temporary state: keep it only for this session, not long-term."""
     store.working.append(new)
 
+def promote(
+    store: MemoryStore,
+    rule: Memory,
+    t: int,
+    k: int = 4
+) -> Memory | None:
+    """Promote an eligible conditional rule to a new default."""
+
+    # Verify that the exception exists and is eligible
+    if store.memories.get(rule.id) is not rule:
+        return None
+
+    if not store.promotion_ready(rule, t, k):
+        return None
+
+    key = (rule.subject, rule.predicate, rule.scope)
+
+    # Find the current default within the same scope
+    defaults = [
+        m for m in store.memories.values()
+        if (m.subject, m.predicate, m.scope) == key
+        and m.is_default()
+        and m.is_valid_at(t)
+    ]
+
+    # Avoid ambiguous or unsupported promotion
+    if len(defaults) != 1 or defaults[0].flagged:
+        return None
+
+    old = defaults[0]
+    events = store.history[key]
+
+    # Prevent promotion using outdated interaction history
+    if events[0][0] < old.valid_from:
+        return None
+
+    # Protect rules with an existing expiry time
+    if old.valid_until is not None or rule.valid_until is not None:
+        return None
+
+    new_id = f"promotion:{rule.id}:{t}"
+
+    if new_id in store.memories:
+        raise ValueError("Duplicate promotion ID")
+
+    matches = sum(
+        rule.conditions.items() <= ctx.items()
+        for _, ctx in events
+    )
+
+    # Create a new unconditional memory
+    new_default = Memory(
+        id=new_id,
+        subject=rule.subject,
+        predicate=rule.predicate,
+        value=rule.value,
+        claim=(
+            f"{rule.subject} {rule.predicate} "
+            f"defaults to {rule.value}."
+        ),
+        conditions={},
+        scope=rule.scope,
+        valid_from=t,
+        recorded_at=t,
+        parents=[rule.id],
+        evidence=[
+            *rule.evidence,
+            f"Promoted {rule.id} over {old.id} at {t} "
+            f"({matches}/{len(events)} matches)"
+        ]
+    )
+
+    # Close the previous default and insert the new one
+    supersede(store, old, new_default)
+
+    # Preserve the original exception as history
+    rule.valid_until = t
+
+    # Start a fresh interaction window
+    store.history.pop(key)
+
+    return new_default
 
 if __name__ == "__main__":
     # SUPERSEDE: "We moved VisionX to JAX."

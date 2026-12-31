@@ -1,5 +1,5 @@
 from memory import Memory
-
+from collections import deque
 
 def conditions_compatible(a: dict[str, str], b: dict[str, str]) -> bool:
     """True if some situation could satisfy both sets of conditions."""
@@ -21,9 +21,66 @@ def intervals_overlap(a: Memory, b: Memory) -> bool:
 
 
 class MemoryStore:
-    def __init__(self):
+    def __init__(self, window=5):
+
+        if window < 1:
+            raise ValueError("Window must be positive")
+
         self.memories: dict[str, Memory] = {}
-        self.working: list[Memory] = []  # session-only notes, never saved long-term
+        self.working: list[Memory] = []
+
+        # Exception promotion tracking
+        self.window = window
+        self.history = {}
+
+    def record_interaction(
+        self,
+        rule: Memory,
+        context: dict[str, str],
+        t: int
+    ) -> None:
+        """Record a relevant interaction for a property and scope."""
+
+        key = (rule.subject, rule.predicate, rule.scope)
+
+        events = self.history.setdefault(
+            key, deque(maxlen=self.window)
+        )
+
+        events.append((t, dict(context)))
+
+
+    def promotion_ready(
+        self,
+        rule: Memory,
+        t: int,
+        k: int = 4
+    ) -> bool:
+        """Check whether an exception qualifies for promotion."""
+
+        if not 1 <= k <= self.window:
+            raise ValueError("k must be between 1 and window")
+
+        if rule.is_default() or rule.flagged or not rule.is_valid_at(t):
+            return False
+
+        key = (rule.subject, rule.predicate, rule.scope)
+
+        recent = [
+            ctx for when, ctx in self.history.get(key, ())
+            if rule.valid_from <= when <= t
+        ]
+
+        # Require a complete interaction window
+        if len(recent) < self.window:
+            return False
+
+        matches = sum(
+            rule.conditions.items() <= ctx.items()
+            for ctx in recent
+        )
+
+        return matches >= k
 
     def add(self, memory: Memory) -> None:
         if memory.id in self.memories:
