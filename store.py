@@ -32,6 +32,8 @@ class MemoryStore:
         # Exception promotion tracking
         self.window = window
         self.history = {}
+        # Unresolved observations awaiting safe reprocessing
+        self.pending: dict[str, dict] = {}
 
     def record_interaction(
         self,

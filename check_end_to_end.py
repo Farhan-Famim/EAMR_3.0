@@ -10,6 +10,7 @@ from extract import extract_claim
 from pipeline import apply_decision, claim_to_memory, decide, known_claims
 from readside import answer_question
 from store import MemoryStore
+from pipeline import write_observation
 
 args = sys.argv[1:]
 if len(args) >= 2:
@@ -65,24 +66,58 @@ def run_scenario(s):
 
     # ---- Write path: the model extracts, code decides and applies ----
     for i, o in enumerate(s.observations):
+
         mem_id = f"m{i + 1}"
-        if o.gold_op == "derive":
-            new = derive_memory(store, o.text, o.t, mem_id)
-            store.add(new)
-            log(f'  derive: "{o.text}"')
-            log(f"    parents chosen: {new.parents}")
+
+        log(f'  write: "{o.text}"')
+
+        try:
+            decision = write_observation(
+                store,
+                o.text,
+                o.t,
+                mem_id,
+                derived=(o.gold_op == "derive")
+            )
+
+        except ValueError as error:
+            log(f"    could not apply: {error}")
             continue
 
-        claim = extract_claim(o.text, known_claims(store, o.t))
-        new = claim_to_memory(claim, mem_id, o.t, o.text)
-        decision = decide(store, new, o.text)
-        verdict = "" if same_op(o.gold_op, decision.op) else "   <-- differs from gold"
-        log(f'  write: "{o.text}"')
-        log(f"    decided {fmt(decision)} (gold: {o.gold_op}){verdict}")
-        try:
-            apply_decision(store, decision, new)
-        except ValueError as e:
-            log(f"    could not apply: {e}")
+        verdict = (
+            ""
+            if same_op(o.gold_op, decision.op)
+            else "   <-- differs from gold"
+        )
+
+        log(
+            f"    decided {fmt(decision)} "
+            f"(gold: {o.gold_op}){verdict}"
+        )
+
+        if decision.op == "pending":
+
+            item = store.pending[mem_id]
+
+            log(
+                f"    [SAFE FALLBACK] {mem_id} "
+                f"| stage={item['stage']} "
+                f"| {item['error']}"
+            )
+
+            continue
+
+        if decision.op == "derive":
+            log(
+                f"    parents chosen: "
+                f"{store.get(mem_id).parents}"
+            )
+
+    if store.pending:
+        log(
+            f"    Unresolved observations: "
+            f"{len(store.pending)}"
+        )
 
     for m in store.memories.values():
         end = "now" if m.valid_until is None else m.valid_until

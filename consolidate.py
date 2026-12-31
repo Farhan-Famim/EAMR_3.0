@@ -99,3 +99,50 @@ def derive_memory(store: MemoryStore, text: str, t: int, mem_id: str) -> Memory:
     memory = claim_to_memory(claim, mem_id, t, text)
     memory.parents = choose_parents(store, text, t)
     return memory
+
+def merge_duplicate(
+    store: MemoryStore,
+    new: Memory
+) -> Memory | None:
+    """Merge evidence for an identical active direct memory."""
+
+    # Protect derived, flagged and historical memories
+    if (
+        new.parents
+        or new.flagged
+        or new.retracted
+        or new.valid_until is not None
+    ):
+        return None
+
+    # Find memories with identical applicability
+    matches = [
+        m for m in store.memories.values()
+        if m.is_valid_at(new.valid_from)
+        and m.subject == new.subject
+        and m.predicate == new.predicate
+        and m.scope == new.scope
+        and m.conditions == new.conditions
+    ]
+
+    # Avoid ambiguous consolidation
+    if len(matches) != 1:
+        return None
+
+    old = matches[0]
+
+    if (
+        old.value != new.value
+        or old.parents
+        or old.flagged
+        or old.valid_until is not None
+        or old.recorded_at > new.recorded_at
+    ):
+        return None
+
+    # Retain unique supporting evidence
+    for evidence in new.evidence:
+        if evidence not in old.evidence:
+            old.evidence.append(evidence)
+
+    return old

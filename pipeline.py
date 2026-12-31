@@ -6,7 +6,8 @@ from memory import Memory
 from store import MemoryStore
 from operators import supersede, refine, split, retract, defer
 from judge import different_entity, is_exception, is_retraction, is_transient
-
+from extract import extract_claim
+from llm import StructuredOutputError
 
 def norm(text: str) -> str:
     return text.strip().lower().replace("_", " ")
@@ -206,3 +207,121 @@ def apply_decision(store: MemoryStore, decision: Decision, new: Memory) -> None:
     elif decision.op == "defer":
         defer(store, new)
     # "noop": nothing to change
+
+def write_observation(
+    store: MemoryStore,
+    text: str,
+    t: int,
+    mem_id: str,
+    *,
+    derived: bool = False,
+    retry: bool = False
+) -> Decision:
+    """Process an observation with reversible safe fallback."""
+
+    previous = store.pending.get(mem_id)
+
+    if retry:
+        if not previous or (text, derived) != (
+            previous["text"], previous["derived"]
+        ):
+            raise ValueError("Retry must match the pending observation")
+
+        if t < previous["t"] or any(
+            m.recorded_at > t for m in store.memories.values()
+        ):
+            raise ValueError("Retry at the current session time")
+
+    if mem_id in store.memories or (previous and not retry):
+        raise ValueError(f"Duplicate observation ID: {mem_id}")
+
+    stage = "derive" if derived else "extract"
+    new = None
+
+    try:
+
+        if derived:
+            from consolidate import derive_memory
+
+            new = derive_memory(store, text, t, mem_id)
+            decision = Decision("derive")
+
+        else:
+            claim = extract_claim(
+                text, known_claims(store, t)
+            )
+
+            new = claim_to_memory(
+                claim, mem_id, t, text
+            )
+
+            stage = "decide"
+
+            decision = decide(store, new, text)
+
+    except StructuredOutputError as error:
+
+        store.pending[mem_id] = {
+            "text": text,
+            "t": previous["t"] if previous else t,
+            "derived": derived,
+            "stage": stage,
+            "candidate": new,
+            "error": str(error)
+        }
+
+        return Decision("pending")
+
+    # All required model calls succeeded
+    if previous:
+        new.evidence.append(
+            f"Original observation at session {previous['t']}: {text}"
+        )
+
+    if derived:
+        store.add(new)
+
+    else:
+        # V3.1: Evidence-preserving consolidation
+        if decision.op in {"noop", "add", "refine"}:
+
+            from consolidate import merge_duplicate
+
+            existing = merge_duplicate(store, new)
+
+            if existing is not None:
+
+                print(
+                    f"    [CONSOLIDATION] {new.id} "
+                    f"merged into {existing.id}"
+                )
+
+                decision = Decision("noop", existing.id)
+
+        apply_decision(store, decision, new)
+
+    store.pending.pop(mem_id, None)
+
+    return decision
+
+
+def retry_pending(
+    store: MemoryStore,
+    mem_id: str,
+    t: int
+) -> Decision:
+    """Reprocess a previously unresolved observation."""
+
+    if mem_id not in store.pending:
+        raise ValueError(f"No pending observation: {mem_id}")
+
+    item = store.pending[mem_id]
+
+    return write_observation(
+        store=store,
+        text=item["text"],
+        t=t,
+        mem_id=mem_id,
+        derived=item["derived"],
+        retry=True
+    )
