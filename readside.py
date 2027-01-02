@@ -174,13 +174,15 @@ def shortlist(
     store: MemoryStore,
     groups: dict,
     question: str,
-    t: int
+    t: int,
+    limit: int | None = None
 ) -> list:
     """Shortlist relevant memory groups using hybrid retrieval."""
 
     keys = list(groups)
 
-    limit = int(os.getenv("EAMR_READ_TOP_K", "5"))
+    if limit is None:
+        limit = int(os.getenv("EAMR_READ_TOP_K", "5"))
 
     # Disable retrieval or bypass small memory stores
     if limit <= 0 or len(keys) <= limit:

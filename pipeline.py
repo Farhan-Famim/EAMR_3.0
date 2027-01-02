@@ -1,3 +1,6 @@
+import os
+from readside import shortlist
+
 import re
 from judge import find_extra_condition
 from dataclasses import dataclass
@@ -49,6 +52,61 @@ def known_claims(store: MemoryStore, t: int) -> list[dict]:
         for m in store.memories.values()
         if m.is_valid_at(t)
     ]
+
+def retrieve_claim_hints(
+    store: MemoryStore,
+    text: str,
+    t: int
+) -> list[dict]:
+    """Retrieve relevant naming hints for claim extraction."""
+
+    limit = int(os.getenv("EAMR_WRITE_TOP_K", "5"))
+
+    # Original full-context behaviour
+    if limit <= 0:
+        return known_claims(store, t)
+
+    groups = {}
+
+    for m in store.memories.values():
+
+        if not m.is_valid_at(t):
+            continue
+
+        key = (
+            m.subject,
+            m.predicate,
+            m.scope
+        )
+
+        groups.setdefault(key, []).append(m)
+
+    if len(groups) <= limit:
+        return known_claims(store, t)
+
+    selected = shortlist(
+        store,
+        groups,
+        text,
+        t,
+        limit=limit
+    )
+
+    hints = []
+
+    for key in selected:
+
+        for m in groups[key]:
+
+            hints.append({
+                "subject": m.subject,
+                "predicate": m.predicate,
+                "value": m.value,
+                "conditions": dict(m.conditions),
+                "scope": m.scope
+            })
+
+    return hints
 
 
 def pick_retraction_target(
@@ -247,9 +305,8 @@ def write_observation(
             decision = Decision("derive")
 
         else:
-            claim = extract_claim(
-                text, known_claims(store, t)
-            )
+            hints = retrieve_claim_hints(store, text, t)
+            claim = extract_claim(text, hints)
 
             new = claim_to_memory(
                 claim, mem_id, t, text
