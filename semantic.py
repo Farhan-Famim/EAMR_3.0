@@ -69,13 +69,46 @@ class SemanticIndex:
             text = memory_text(m).replace("_", " ")
             texts.append(text)
 
-        # Generate embeddings in batches
-        batches = [
-            embed_batch(texts[i:i + 32], model)
-            for i in range(0, len(texts), 32)
-        ]
+        # V3.2: Incremental embedding caching
+        previous = getattr(store, "_embedding_cache", {})
 
-        self.matrix = np.vstack(batches) if batches else None
+        # Cache keys include the model and searchable text
+        keys = [(model, text) for text in texts]
+
+        # Reuse embeddings for unchanged memories
+        cache = {
+            key: previous[key]
+            for key in keys
+            if key in previous
+        }
+
+        # Identify new or modified memory texts
+        missing = list(dict.fromkeys(
+            key for key in keys
+            if key not in cache
+        ))
+
+        # Generate only missing embeddings
+        for i in range(0, len(missing), 32):
+
+            batch = missing[i:i + 32]
+
+            vectors = embed_batch(
+                [text for _, text in batch],
+                model
+            )
+
+            for key, vector in zip(batch, vectors):
+                cache[key] = vector.copy()
+
+        # Reconstruct the matrix in memory ID order
+        self.matrix = (
+            np.vstack([cache[key] for key in keys])
+            if keys else None
+        )
+
+        # Retain only embeddings used by the current index
+        store._embedding_cache = cache
 
     def search(
         self,
